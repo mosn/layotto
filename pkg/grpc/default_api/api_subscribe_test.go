@@ -19,6 +19,7 @@ package default_api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -117,7 +118,10 @@ func TestPublishMessageForStream(t *testing.T) {
 
 		go func() {
 			time.Sleep(1 * time.Second)
-			ch := apiForTest.streamer.subscribers["___test||layotto"].publishResponses["1"]
+			c := apiForTest.streamer.subscribers["___test||layotto"]
+			c.lock.RLock()
+			ch := c.publishResponses["1"]
+			c.lock.RUnlock()
 			ch <- &runtimev1pb.SubscribeTopicEventsRequestProcessed{
 				Id: "1",
 				Status: &runtimev1pb.TopicEventResponse{
@@ -128,5 +132,48 @@ func TestPublishMessageForStream(t *testing.T) {
 
 		err = apiForTest.publishMessageForStream(context.Background(), msg, pubsubName)
 		assert.Nil(t, err)
+	})
+
+	t.Run("send error does not keep the stream locked", func(t *testing.T) {
+		pubsubName := "test"
+		topic := "layotto"
+		ctrl := gomock.NewController(t)
+		stream := runtime.NewMockRuntime_SubscribeTopicEventsServer(ctrl)
+		stream.EXPECT().Send(gomock.Any()).Return(errors.New("send failed")).Times(2)
+
+		cloudEvent := map[string]interface{}{
+			pubsub.IDField:              "1",
+			pubsub.SourceField:          "source",
+			pubsub.DataContentTypeField: "content-type",
+			pubsub.TypeField:            "type",
+			pubsub.SpecVersionField:     "v1.0.0",
+			pubsub.DataBase64Field:      "bGF5b3R0bw==",
+		}
+		data, err := json.Marshal(cloudEvent)
+		assert.Nil(t, err)
+		msg := &pubsub.NewMessage{Data: data, Topic: topic, Metadata: make(map[string]string)}
+
+		a := NewAPI("", nil, nil, nil, make(map[string]pubsub.PubSub), nil, nil, nil, nil, nil, nil)
+		apiForTest := a.(*api)
+		apiForTest.json = jsoniter.ConfigFastest
+		apiForTest.streamer = &streamer{subscribers: make(map[string]*conn)}
+		apiForTest.streamer.subscribers["___test||layotto"] = &conn{
+			stream:           stream,
+			publishResponses: make(map[string]chan *runtimev1pb.SubscribeTopicEventsRequestProcessed),
+		}
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for i := 0; i < 2; i++ {
+				err := apiForTest.publishMessageForStream(context.Background(), msg, pubsubName)
+				assert.Error(t, err)
+			}
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("second publish blocked: stream lock was not released after a failed Send")
+		}
 	})
 }
