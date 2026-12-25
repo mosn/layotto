@@ -210,11 +210,11 @@ func (a *api) publishMessageForStream(ctx context.Context, msg *pubsub.NewMessag
 			EventMessage: envelope,
 		},
 	})
+	conn.streamLock.Unlock()
 	if err != nil {
 		log.DefaultLogger.Errorf("error sending message to client stream: %s", err)
 		return err
 	}
-	conn.streamLock.Unlock()
 
 	var resp *runtimev1pb.SubscribeTopicEventsRequestProcessed
 	select {

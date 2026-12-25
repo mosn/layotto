@@ -50,7 +50,8 @@ var (
 	staticConfPersistence   rlog.ErrorLogger
 	portraitDataPersistence rlog.ErrorLogger
 	//md5 for diff
-	md5ValueOfMemDump string
+	md5ValueOfMemDump     string
+	md5ValueOfMemDumpLock sync.Mutex
 	// md5ValueOfStaticConf string
 
 	memConfDumpFilePath string
@@ -176,9 +177,14 @@ func persistence(config *model.DumpUploadDynamicConfig) {
 		// 3.1. dump if the data has been changed
 		tmpMd5ValueOfMemDump := common.CalculateMd5ForBytes(buf)
 		memLogger := GetMemLogger()
-		if tmpMd5ValueOfMemDump != md5ValueOfMemDump ||
-			(tmpMd5ValueOfMemDump == md5ValueOfMemDump && common.GetFileSize(getMemConfDumpFilePath()) <= 0) {
+		md5ValueOfMemDumpLock.Lock()
+		changed := tmpMd5ValueOfMemDump != md5ValueOfMemDump ||
+			common.GetFileSize(getMemConfDumpFilePath()) <= 0
+		if changed {
 			md5ValueOfMemDump = tmpMd5ValueOfMemDump
+		}
+		md5ValueOfMemDumpLock.Unlock()
+		if changed {
 			if memLogger.GetLogLevel() >= log.INFO {
 				memLogger.Infof("[%s]%s", config.Unique_sample_window, buf)
 			}
